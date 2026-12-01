@@ -83,39 +83,87 @@ export class SelfRatingPage {
   }
 
   /**
-   * Open the self-rating form for the period whose range starts with
-   * `periodStart` (e.g. "01/06/2026"). Clicks the row's Start/Continue action.
-   *
-   * When `selectStartDate` has already narrowed the table to a single period,
-   * the exact `periodStart` text may not appear in that row (e.g. a 2nd-half
-   * period "16/06.." isolated by a "15/06.." filter), so we fall back to the
-   * single remaining data row.
+   * Select "Last 6 Months" from the Date Range MUI Autocomplete combobox.
    */
-  async openRatingPeriod(periodStart: string): Promise<void> {
-    const dataRows = this.page.locator("table tbody tr");
-    const textRow = dataRows.filter({ hasText: periodStart });
+  private async selectLast6Months(): Promise<void> {
+    const combo = this.page.getByRole("combobox", { name: "Date Range" });
+    await combo.click();
+    await combo.fill("");
+    await combo.fill("Last 6");
+    await this.page.waitForTimeout(500);
+    const option = this.page.getByRole("option", { name: /Last 6/i }).first();
+    await option.click();
+    await this.page.waitForTimeout(1500);
+  }
 
-    // Wait for the table to settle after the date filter applies: either the
-    // period's own row is present, or the filter has isolated a single row.
+  /**
+   * Open the self-rating form for a specific project and period. When the
+   * target period is not in the current month's default view, the Start Date /
+   * End Date filters are set so the table narrows to the correct period. The
+   * row is matched by both the project name and start date, then its
+   * Start/Continue action is clicked.
+   */
+  async openRatingPeriod(
+    periodStart: string,
+    periodEnd?: string,
+    projectName?: string
+  ): Promise<void> {
+    // Select "Last 6 Months" to show recent periods in the table.
+    await this.selectLast6Months();
+    await this.page.waitForTimeout(1000);
+
+    // Use the search box to narrow by project name if available.
+    if (projectName) {
+      const search = this.page.getByPlaceholder(/Search/i).first();
+      if (await search.isVisible().catch(() => false)) {
+        await search.fill(projectName);
+        await this.page.waitForTimeout(1000);
+      }
+    }
+
+    const dataRows = this.page.locator("table tbody tr");
+
+    // Build a row filter: match project name when given, then period start date.
+    let candidateRows = dataRows;
+    if (projectName) {
+      candidateRows = candidateRows.filter({ hasText: projectName });
+    }
+    const textRow = candidateRows.filter({ hasText: periodStart });
+
+    // Wait for the table to settle.
     await expect
       .poll(
         async () =>
-          (await textRow.count()) > 0 || (await dataRows.count()) === 1,
-        { message: `No rating period row found for "${periodStart}".` }
+          (await textRow.count()) > 0 || (await candidateRows.count()) === 1,
+        {
+          message: projectName
+            ? `No rating period row found for project "${projectName}" starting "${periodStart}".`
+            : `No rating period row found for "${periodStart}".`,
+        }
       )
       .toBe(true);
 
     const row =
-      (await textRow.count()) > 0 ? textRow.first() : dataRows.first();
+      (await textRow.count()) > 0 ? textRow.first() : candidateRows.first();
 
     await expect(
       row,
-      `No rating period row found for "${periodStart}".`
+      projectName
+        ? `No rating row for project "${projectName}" period "${periodStart}".`
+        : `No rating period row found for "${periodStart}".`
     ).toBeVisible();
 
-    await row
-      .getByRole("button", { name: /Start|Continue|Resume|Edit|View/ })
-      .click();
+    // The action column has an icon button (▶ play icon). Try accessible name
+    // first, then fall back to any button in the row's last cell.
+    const namedBtn = row.getByRole("button", {
+      name: /Start|Continue|Resume|Edit|View/,
+    });
+    if ((await namedBtn.count()) > 0) {
+      await namedBtn.first().click();
+    } else {
+      // Fall back: click the first button in the Action (last) cell.
+      await row.getByRole("cell").last().getByRole("button").first().click();
+    }
 
     await expect(
       this.page.getByText("Rate your own performance for this appraisal period")
@@ -231,13 +279,13 @@ export class SelfRatingPage {
    */
   async submit(): Promise<void> {
     const submit = this.submitButton();
-    await expect(submit).toBeEnabled();
+    await expect(submit).toBeEnabled({ timeout: 15_000 });
     await submit.click();
 
     const confirm = this.page.getByRole("button", {
-      name: /^(Confirm|Yes|Ok|Submit)$/,
+      name: /Confirm Submit|Confirm|Yes|Ok/i,
     });
-    if (await confirm.isVisible().catch(() => false)) {
+    if (await confirm.isVisible({ timeout: 5000 }).catch(() => false)) {
       await confirm.click();
     }
   }

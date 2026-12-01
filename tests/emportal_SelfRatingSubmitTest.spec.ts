@@ -7,6 +7,8 @@ import { SelfRatingPage } from "./pages/SelfRatingPage";
 import {
   selfRatingSections,
   selfRatingPeriod,
+  ratingProjects,
+  saveRating,
   submitRating,
   minWordsForStars,
   wordCount,
@@ -51,61 +53,81 @@ test.describe("EmPortal 2.0 self-rating submission", () => {
     await loginPage.submitLogin();
     await loginPage.waitForLogin();
 
-    // 2. Open the target self-appraisal period.
     const ratingPage = new SelfRatingPage(page);
-    await ratingPage.navigateToMyRatings();
-    await ratingPage.selectStartDate(selfRatingPeriod.periodStart);
-    await ratingPage.openRatingPeriod(selfRatingPeriod.periodStart);
 
-    // 3. Guard: a submitted period is read-only and cannot be filled.
-    if (await ratingPage.isReadOnly()) {
-      throw new Error(
-        `The period starting ${selfRatingPeriod.periodStart} is already ` +
-          `submitted (read-only). Choose an open period via RATING_START_DATE.`
-      );
-    }
-
-    // 4. Fill each section, advancing with Next between sections.
-    for (let i = 0; i < selfRatingSections.length; i++) {
-      const section = selfRatingSections[i];
-
-      const shownName = await ratingPage.getCurrentSectionName();
-      expect(
-        shownName,
-        `Expected section "${section.name}" but the form shows "${shownName}".`
-      ).toBe(section.name);
-
-      await ratingPage.fillCurrentSection(section);
+    // 2. Loop through each configured project and fill its self-rating.
+    for (let p = 0; p < ratingProjects.length; p++) {
+      const project = ratingProjects[p];
       console.log(
-        `Filled section ${i + 1}/${selfRatingSections.length}: ${section.name}`
+        `\n=== Rating project ${p + 1}/${ratingProjects.length}: ${project} ===`
       );
 
-      if (i < selfRatingSections.length - 1) {
-        await ratingPage.clickNext();
+      // Navigate to My Ratings for each project (re-navigates to reset filters).
+      await ratingPage.navigateToMyRatings();
+      await ratingPage.openRatingPeriod(
+        selfRatingPeriod.periodStart,
+        selfRatingPeriod.periodEnd,
+        project
+      );
+
+      // 3. Guard: a submitted period is read-only and cannot be filled.
+      if (await ratingPage.isReadOnly()) {
+        console.log(
+          `Project "${project}" period ${selfRatingPeriod.periodStart} is already submitted - skipping.`
+        );
+        continue;
       }
-    }
 
-    // 5. Capture proof of the completed form.
-    await page.screenshot({
-      path: path.join(__dirname, "self-rating-filled.png"),
-      fullPage: true,
-    });
+      // 4. Fill each section, advancing with Next between sections.
+      for (let i = 0; i < selfRatingSections.length; i++) {
+        const section = selfRatingSections[i];
 
-    // 6. Save the draft; submit only when explicitly requested (SUBMIT_RATING=true).
-    await ratingPage.saveDraft();
-    console.log("Self-rating saved as draft.");
+        const shownName = await ratingPage.getCurrentSectionName();
+        expect(
+          shownName,
+          `[${project}] Expected section "${section.name}" but the form shows "${shownName}".`
+        ).toBe(section.name);
 
-    if (submitRating) {
-      await ratingPage.submit();
+        await ratingPage.fillCurrentSection(section);
+        console.log(
+          `[${project}] Filled section ${i + 1}/${selfRatingSections.length}: ${section.name}`
+        );
+
+        if (i < selfRatingSections.length - 1) {
+          await ratingPage.clickNext();
+        }
+      }
+
+      // 5. Capture proof of the completed form.
+      const screenshotName = `self-rating-filled-${project.replace(/\s+/g, "-").toLowerCase()}.png`;
       await page.screenshot({
-        path: path.join(__dirname, "self-rating-submitted.png"),
+        path: path.join(__dirname, screenshotName),
         fullPage: true,
       });
-      console.log("Self-rating submitted.");
-    } else {
-      console.log(
-        "SUBMIT_RATING not set - form filled & saved as draft but NOT submitted (safe mode)."
-      );
+
+      // 6. Persist only when explicitly requested.
+      if (saveRating) {
+        await ratingPage.saveDraft();
+        console.log(`[${project}] Self-rating saved as draft.`);
+      } else {
+        console.log(
+          `[${project}] SAVE_RATING not set - form filled but NOT saved (safe mode).`
+        );
+      }
+
+      if (submitRating) {
+        await ratingPage.submit();
+        const submitScreenshot = `self-rating-submitted-${project.replace(/\s+/g, "-").toLowerCase()}.png`;
+        await page.screenshot({
+          path: path.join(__dirname, submitScreenshot),
+          fullPage: true,
+        });
+        console.log(`[${project}] Self-rating submitted.`);
+      } else {
+        console.log(
+          `[${project}] SUBMIT_RATING not set - appraisal NOT submitted (safe mode).`
+        );
+      }
     }
   });
 });
